@@ -13,6 +13,8 @@
 <link rel="apple-touch-icon" id="qg-ati" href="icon.svg">
 <title>QG FINANÇAS</title>
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=JetBrains+Mono:wght@500;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="gml.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <!-- Firebase SDKs (compat mode) -->
 <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
@@ -912,6 +914,7 @@ tbody td { padding:10px 14px; font-size:0.88rem; color:var(--text); }
     </div>
     <div class="sidebar-nav">
       <div class="nav-group-label">Principal</div>
+      <div class="nav-item" onclick="navigate('game')" data-page="game" style="display:none" id="navGame"><span class="ni">🎮</span> Game My Life</div>
       <div class="nav-item" onclick="navigate('mobile-quick')" data-page="mobile-quick" style="display:none" id="navMobileQuick"><span class="ni">⚡</span> Lançamento Rápido</div>
       <div class="nav-item active" onclick="navigate('dashboard')" data-page="dashboard"><span class="ni">📊</span> Dashboard</div>
       <div class="nav-item" onclick="navigate('extrato')" data-page="extrato"><span class="ni">📜</span> Extrato Completo</div>
@@ -1590,7 +1593,8 @@ function startApp() {
   _resetCustosMensaisSeNovomes();
   applyTheme(db.settings.theme);
   updateUserProfile();
-  navigate((window.innerWidth || screen.width) <= 760 ? 'mobile-quick' : 'dashboard');
+  const _gmlOn = typeof gmlBoot === 'function' && gmlBoot();
+  navigate((window.innerWidth || screen.width) <= 760 ? 'mobile-quick' : (_gmlOn && gmlPaginaInicial() ? 'game' : 'dashboard'));
   updateBadges();
   // Verificar se há comprovante compartilhado via PWA share target
   _checkPendingShare();
@@ -1709,7 +1713,7 @@ function updateBadges() {
 // NAVIGATION
 // ============================================================
 const pageTitles = {
-  'mobile-quick': 'QG MOBILE',
+  'mobile-quick': 'QG MOBILE', game: 'GAME MY LIFE',
   dashboard: 'DASHBOARD', extrato: 'EXTRATO COMPLETO', entradas: 'ENTRADAS DE CAIXA', gastos: 'GASTOS', custos: 'CUSTOS MENSAIS',
   cofrinhos: 'COFRINHOS & RESERVAS', cartoes: 'CARTÕES & BANCOS', evolucao: 'EVOLUÇÃO PESSOAL',
   investimentos: 'INVESTIMENTOS', pendencias: 'PENDÊNCIAS FINANCEIRAS',
@@ -1724,7 +1728,7 @@ function navigate(page) {
   destroyCharts();
   const ca = document.getElementById('contentArea');
   ca.innerHTML = '';
-  const renderers = { 'mobile-quick': renderMobileQuick, dashboard: renderDashboard, extrato: renderExtrato, entradas: renderEntradas, gastos: renderGastos, cofrinhos: renderCofrinhos, cartoes: renderCartoes, custos: renderCustos, investimentos: renderInvestimentos, pendencias: renderPendencias, relatorio: renderRelatorio, notificacoes: renderNotificacoes, receber: renderReceber, clientes: renderClientes, feedback: renderFeedback, settings: renderSettings, evolucao: renderEvolucao };
+  const renderers = { 'mobile-quick': renderMobileQuick, dashboard: renderDashboard, extrato: renderExtrato, entradas: renderEntradas, gastos: renderGastos, cofrinhos: renderCofrinhos, cartoes: renderCartoes, custos: renderCustos, investimentos: renderInvestimentos, pendencias: renderPendencias, relatorio: renderRelatorio, notificacoes: renderNotificacoes, receber: renderReceber, clientes: renderClientes, feedback: renderFeedback, settings: renderSettings, evolucao: renderEvolucao, game: renderGame };
   if (renderers[page]) renderers[page]();
   closeSidebar();
   window.scrollTo(0, 0);
@@ -10012,6 +10016,7 @@ function juliusKeydown(e) {
   }
 })();
 </script>
+<script src="gml.js"></script>
 </body>
 </html>
 
