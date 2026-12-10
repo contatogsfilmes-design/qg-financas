@@ -29,6 +29,9 @@ const GML_PERIODOS = { manha: '☀️ MANHÃ', tarde: '🌤️ TARDE', noite: '�
 const GML_HIST_DIAS = 180; // dias guardados (o documento do QG tem limite de 1 MB)
 
 let gmlSemanaOffset = 0;
+let gmlMesOffset = 0; // visão do mês: 0 = mês atual
+let gmlKbModo = (function () { try { return localStorage.getItem('gml_kb_modo') || 'semana'; } catch (e) { return 'semana'; } })(); // 'semana' | 'mes' (por aparelho)
+const GML_MES = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
 
 // ---------------- datas ----------------
 function gmlD(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -476,24 +479,69 @@ function gmlHtmlClientes(hoje) {
   }).join('') + `</div><div class="g-hint">Hoje: <b>${Math.floor(tot / 60)}h${String(tot % 60).padStart(2, '0')}</b> de ${Math.floor(metaTot / 60)}h${String(metaTot % 60).padStart(2, '0')} em clientes. Cada 15 min além da meta: <b>+10 XP</b>. Trabalho mensal é obrigatório e não vira moeda de folga.</div>`;
 }
 
+// Cards de um dia: tarefas do game + contas do QG (virtuais)
+function gmlCardsDia(d, hoje) {
+  return db.gml.tarefas.filter(t => t.data === d).map(t => ({ t, v: false }))
+    .concat(gmlContasSemana(d, hoje).map(t => ({ t, v: true })));
+}
+function gmlResumoKb(dias, hoje) {
+  const cs = dias.flatMap(d => gmlCardsDia(d, hoje));
+  const feitas = cs.filter(c => (c.t.st || 'pendente') === 'feita').length;
+  const contas = cs.filter(c => (c.v || c.t.tipo === 'conta') && !gmlFechado(c.t.st || 'pendente')).length;
+  return `${cs.length} ${cs.length === 1 ? 'MISSÃO' : 'MISSÕES'} · ${feitas} ${feitas === 1 ? 'FEITA' : 'FEITAS'}` + (contas ? ` · ${contas} ${contas === 1 ? 'CONTA' : 'CONTAS'} A PAGAR` : '');
+}
+
 function gmlHtmlKanban(hoje) {
-  const seg = gmlAdd(gmlSegunda(hoje), gmlSemanaOffset * 7);
-  const dom = gmlAdd(seg, 6);
-  const hojeOk = gmlPerfeito(hoje);
-  const cols = [];
-  for (let i = 0; i < 7; i++) {
-    const d = gmlAdd(seg, i);
-    const cards = db.gml.tarefas.filter(t => t.data === d).map(t => ({ t, v: false }))
-      .concat(gmlContasSemana(d, hoje).map(t => ({ t, v: true })));
-    cols.push(`<div class="g-col ${d === hoje ? 'today' : ''}"><div class="g-ch"><b>${GML_DOW[gmlDow(d)]}</b><span class="g-mono">${gmlBR(d)}</span></div>`
-      + cards.map(({ t, v }) => gmlHtmlCard(t, v, d, hoje, hojeOk)).join('')
-      + `<button class="g-kadd" onclick="gmlNovaTarefa('${d}')">+ missão</button></div>`);
+  const mes = gmlKbModo === 'mes';
+  const nav = mes ? 'gmlMes' : 'gmlSemana';
+  let titulo, corpo, dias = [];
+  if (mes) {
+    const base = gmlParse(hoje.slice(0, 7) + '-01'); base.setMonth(base.getMonth() + gmlMesOffset);
+    const prim = gmlD(base), ult = gmlD(new Date(base.getFullYear(), base.getMonth() + 1, 0)), mm = prim.slice(0, 7);
+    titulo = GML_MES[base.getMonth()] + ' ' + base.getFullYear();
+    let h = '<div class="g-mg">' + ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM'].map(w => `<div class="g-wh g-mono">${w}</div>`).join('');
+    for (let d = gmlSegunda(prim); d <= ult || gmlDow(d) !== 1; d = gmlAdd(d, 1)) {
+      if (d.slice(0, 7) === mm) dias.push(d);
+      const cs = gmlCardsDia(d, hoje), MAX = 3;
+      const abertas = cs.filter(c => !gmlFechado(c.t.st || 'pendente')).length;
+      const chips = cs.slice(0, MAX).map(({ t, v }) => {
+        const st = t.st || 'pendente', k = v ? 'y' : (GML_TIPOS[t.tipo] || GML_TIPOS.pessoal).k;
+        const late = d < hoje && !gmlFechado(st);
+        return `<div class="g-chip ${k} ${st === 'feita' ? 'done' : ''} ${st === 'cancelada' || st === 'adiada' ? 'off' : ''} ${late ? 'late' : ''}" title="${gmlEsc(t.titulo)} · ${st}">${gmlEsc(t.titulo)}</div>`;
+      }).join('');
+      h += `<div class="g-md ${d.slice(0, 7) !== mm ? 'out' : ''} ${d === hoje ? 'today' : ''} ${d < hoje ? 'past' : ''}" onclick="gmlAbrirSemana('${d}')" title="Abrir a semana de ${gmlBR(d)}">
+        <div class="g-dn"><b>${+d.slice(8, 10)}</b>${cs.length ? `<span class="g-mono">${abertas ? abertas + (abertas === 1 ? ' ABERTA' : ' ABERTAS') : '✓'}</span>` : ''}</div>
+        ${chips}${cs.length > MAX ? `<div class="g-more">+${cs.length - MAX} mais</div>` : ''}</div>`;
+    }
+    corpo = h + '</div>';
+  } else {
+    const seg = gmlAdd(gmlSegunda(hoje), gmlSemanaOffset * 7);
+    const dom = gmlAdd(seg, 6);
+    titulo = gmlBR(seg) + ' → ' + gmlBR(dom);
+    const hojeOk = gmlPerfeito(hoje);
+    const cols = [];
+    for (let i = 0; i < 7; i++) {
+      const d = gmlAdd(seg, i); dias.push(d);
+      cols.push(`<div class="g-col ${d === hoje ? 'today' : ''}"><div class="g-ch"><b>${GML_DOW[gmlDow(d)]}</b><span class="g-mono">${gmlBR(d)}</span></div>`
+        + gmlCardsDia(d, hoje).map(({ t, v }) => gmlHtmlCard(t, v, d, hoje, hojeOk)).join('')
+        + `<button class="g-kadd" onclick="gmlNovaTarefa('${d}')">+ missão</button></div>`);
+    }
+    corpo = `<div class="g-kb">${cols.join('')}</div>`;
   }
-  return `<div class="g-sec"><span class="g-anton">Semana · download mental</span><span class="g-mono">${gmlBR(seg)} → ${gmlBR(dom)}</span>
-    <span class="g-sp"><button class="g-btn w sm" onclick="gmlSemana(-1)">◀</button> <button class="g-btn w sm" onclick="gmlSemana(0)">Hoje</button> <button class="g-btn w sm" onclick="gmlSemana(1)">▶</button>
-    <button class="g-btn w sm" onclick="gmlImportar()">🧠 Importar download mental</button></span></div>
-    <div class="g-kb">${cols.join('')}</div>
-    <div class="g-hint">Contas a pagar e pendências do QG entram sozinhas no dia do vencimento (💸 do QG). O download mental também pode ser feito pelo Claude Code: ele cria os cards aqui.</div>`;
+  return `<div class="g-sec"><span class="g-anton">Download mental</span><span class="g-mono">KANBAN DA SEMANA · VISÃO DO MÊS</span>
+    <span class="g-sp"><button class="g-btn w sm" onclick="gmlImportar()">🧠 Importar download mental</button></span></div>
+    <div class="g-kbbar"><div class="g-segm"><button class="${mes ? '' : 'on'}" onclick="gmlModoKb('semana')">Semana</button><button class="${mes ? 'on' : ''}" onclick="gmlModoKb('mes')">Mês</button></div>
+      <button class="g-btn w sm" onclick="${nav}(-1)">◀</button><button class="g-btn w sm" onclick="${nav}(0)">Hoje</button><button class="g-btn w sm" onclick="${nav}(1)">▶</button>
+      <span class="g-anton g-kblbl">${titulo}</span><span class="g-mono g-kbsum">${gmlResumoKb(dias, hoje)}</span></div>
+    ${corpo}
+    <div class="g-hint">Contas a pagar e pendências do QG entram sozinhas no dia do vencimento (💸 do QG). O download mental também pode ser feito pelo Claude Code: ele cria os cards aqui.${mes ? ' Clique num dia para abrir a semana dele.' : ''}</div>`;
+}
+function gmlModoKb(m) { gmlKbModo = m; try { localStorage.setItem('gml_kb_modo', m); } catch (e) { /* sem localStorage */ } renderGame(); }
+function gmlMes(n) { gmlMesOffset = n === 0 ? 0 : gmlMesOffset + n; renderGame(); }
+function gmlAbrirSemana(d) {
+  const hoje = gmlD();
+  gmlSemanaOffset = Math.round((gmlParse(gmlSegunda(d)) - gmlParse(gmlSegunda(hoje))) / (7 * 864e5));
+  gmlModoKb('semana');
 }
 
 // Contas do QG para mostrar no kanban (custos do mês atual + pendências; só as de hoje contam na ofensiva)
