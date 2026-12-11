@@ -148,6 +148,10 @@
 .gml .g-chip.off{opacity:.5}
 .gml .g-chip.late{background:var(--g-red-l)}
 .gml .g-more{font-size:10px;color:var(--g-ink3);font-weight:900;padding-left:2px}
+/* Google Agenda */
+.gml .g-hora{font-family:'JetBrains Mono';font-size:10.5px;color:var(--g-ink3);font-weight:700}
+.gml .g-kc.g-kag{background:var(--g-blue-l);border-color:#C9D8F6;border-bottom-width:2px;border-style:dashed}
+.gml .g-chip.ag{background:var(--g-blue-l);border-left-color:var(--g-blue);font-style:italic}
 
 /* trilho */
 .gml .g-card{background:var(--g-card);border:2px solid var(--g-line);border-bottom-width:4px;border-radius:var(--g-r);padding:16px}
@@ -240,6 +244,7 @@
   .gml .g-md{min-height:64px;padding:4px}
   .gml .g-chip{font-size:0;padding:0;height:6px;border-left-width:0;background:var(--g-line2)}
   .gml .g-chip.y{background:var(--g-yellow)}.gml .g-chip.o{background:var(--g-orange)}.gml .g-chip.p{background:var(--g-magenta)}.gml .g-chip.g{background:var(--g-green)}.gml .g-chip.b{background:var(--g-blue)}
+  .gml .g-chip.ag{background:#9DB8EF}
   .gml .g-dn span{display:none}
   .gml .g-kbsum{margin-left:0;width:100%}
 }

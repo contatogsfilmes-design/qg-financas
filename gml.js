@@ -50,7 +50,7 @@ function gmlDefault(hoje) {
   const todos = [0, 1, 2, 3, 4, 5, 6], uteis = [1, 2, 3, 4, 5];
   return {
     inicio: hoje,
-    config: { xp_check: 10, xp_timer: 20, xp_tarefa: 10, xp_meta_dia: 150, bonus_dia: 50, bonus_livro: 100, moeda_dias: 7, hora_acordar: '07:00', meta_indice: 70 },
+    config: { xp_check: 10, xp_timer: 20, xp_tarefa: 10, xp_meta_dia: 150, bonus_dia: 50, bonus_livro: 100, moeda_dias: 7, hora_acordar: '07:00', meta_indice: 70, gcal_url: '', gcal_chave: '', gcal_hora: '09:00', gcal_alerta: 30 },
     rotina: [
       { id: 'acordar',  nome: 'Acordar às 07:00',       emoji: '⏰', area: 'rotina',   periodo: 'manha', tipo: 'check', auto: 'acordar', dias: todos },
       { id: 'remedio',  nome: 'Tomar remédio',          emoji: '💊', area: 'rotina',   periodo: 'manha', tipo: 'check', dias: todos },
@@ -314,6 +314,7 @@ function gmlBoot() {
   }
   if (mudou) saveData();
   gmlStartTicker();
+  gmlGcalIniciar();
   return true;
 }
 function gmlPaginaInicial() { return gmlAtivo() && (window.innerWidth || screen.width) > 760; }
@@ -482,13 +483,17 @@ function gmlHtmlClientes(hoje) {
 // Cards de um dia: tarefas do game + contas do QG (virtuais)
 function gmlCardsDia(d, hoje) {
   return db.gml.tarefas.filter(t => t.data === d).map(t => ({ t, v: false }))
-    .concat(gmlContasSemana(d, hoje).map(t => ({ t, v: true })));
+    .concat(gmlContasSemana(d, hoje).map(t => ({ t, v: true })))
+    .concat((gmlGcalEventos[d] || []).map(t => ({ t, v: true })))
+    .sort((a, b) => (a.t.hora || '99') < (b.t.hora || '99') ? -1 : (a.t.hora || '99') > (b.t.hora || '99') ? 1 : 0);
 }
 function gmlResumoKb(dias, hoje) {
-  const cs = dias.flatMap(d => gmlCardsDia(d, hoje));
+  const todos = dias.flatMap(d => gmlCardsDia(d, hoje));
+  const cs = todos.filter(c => c.t.tipo !== 'agenda');
+  const ag = todos.length - cs.length;
   const feitas = cs.filter(c => (c.t.st || 'pendente') === 'feita').length;
   const contas = cs.filter(c => (c.v || c.t.tipo === 'conta') && !gmlFechado(c.t.st || 'pendente')).length;
-  return `${cs.length} ${cs.length === 1 ? 'MISSÃO' : 'MISSÕES'} · ${feitas} ${feitas === 1 ? 'FEITA' : 'FEITAS'}` + (contas ? ` · ${contas} ${contas === 1 ? 'CONTA' : 'CONTAS'} A PAGAR` : '');
+  return `${cs.length} ${cs.length === 1 ? 'MISSÃO' : 'MISSÕES'} · ${feitas} ${feitas === 1 ? 'FEITA' : 'FEITAS'}` + (contas ? ` · ${contas} ${contas === 1 ? 'CONTA' : 'CONTAS'} A PAGAR` : '') + (ag ? ` · ${ag} NA AGENDA` : '');
 }
 
 function gmlHtmlKanban(hoje) {
@@ -503,11 +508,12 @@ function gmlHtmlKanban(hoje) {
     for (let d = gmlSegunda(prim); d <= ult || gmlDow(d) !== 1; d = gmlAdd(d, 1)) {
       if (d.slice(0, 7) === mm) dias.push(d);
       const cs = gmlCardsDia(d, hoje), MAX = 3;
-      const abertas = cs.filter(c => !gmlFechado(c.t.st || 'pendente')).length;
+      const abertas = cs.filter(c => c.t.tipo !== 'agenda' && !gmlFechado(c.t.st || 'pendente')).length;
       const chips = cs.slice(0, MAX).map(({ t, v }) => {
-        const st = t.st || 'pendente', k = v ? 'y' : (GML_TIPOS[t.tipo] || GML_TIPOS.pessoal).k;
-        const late = d < hoje && !gmlFechado(st);
-        return `<div class="g-chip ${k} ${st === 'feita' ? 'done' : ''} ${st === 'cancelada' || st === 'adiada' ? 'off' : ''} ${late ? 'late' : ''}" title="${gmlEsc(t.titulo)} · ${st}">${gmlEsc(t.titulo)}</div>`;
+        const ag = t.tipo === 'agenda';
+        const st = t.st || 'pendente', k = ag ? 'ag' : v ? 'y' : (GML_TIPOS[t.tipo] || GML_TIPOS.pessoal).k;
+        const late = !ag && d < hoje && !gmlFechado(st);
+        return `<div class="g-chip ${k} ${st === 'feita' ? 'done' : ''} ${st === 'cancelada' || st === 'adiada' ? 'off' : ''} ${late ? 'late' : ''}" title="${gmlEsc(t.titulo)}${ag ? ' · ' + gmlEsc(t.agenda) : ' · ' + st}">${t.hora ? t.hora + ' ' : ''}${gmlEsc(t.titulo)}</div>`;
       }).join('');
       h += `<div class="g-md ${d.slice(0, 7) !== mm ? 'out' : ''} ${d === hoje ? 'today' : ''} ${d < hoje ? 'past' : ''}" onclick="gmlAbrirSemana('${d}')" title="Abrir a semana de ${gmlBR(d)}">
         <div class="g-dn"><b>${+d.slice(8, 10)}</b>${cs.length ? `<span class="g-mono">${abertas ? abertas + (abertas === 1 ? ' ABERTA' : ' ABERTAS') : '✓'}</span>` : ''}</div>
@@ -551,16 +557,20 @@ function gmlHtmlCard(t, virtual, d, hoje, hojeOk) {
   const st = t.st || 'pendente';
   const off = st === 'cancelada' || st === 'adiada';
   const tipo = GML_TIPOS[t.tipo] || GML_TIPOS.pessoal;
-  let tag = virtual ? '💸 do QG' : tipo.n;
+  const ag = t.tipo === 'agenda';
+  let tag = ag ? '📅 ' + (t.agenda || 'Agenda') : virtual ? '💸 do QG' : tipo.n;
   if (!virtual && t.tipo === 'cliente' && t.cliente) { const c = db.gml.clientes.find(x => x.id === t.cliente); if (c) tag = c.nome; }
-  const atrasada = d < hoje && !gmlFechado(st);
+  const atrasada = !ag && d < hoje && !gmlFechado(st);
   const locked = !virtual && d > hoje && !hojeOk && st !== 'feita';
   let botoes;
+  if (ag) return `<div class="g-kc g-kag" title="Compromisso do Google Agenda (não conta na ofensiva)">
+    <div class="g-kt">${t.hora ? '<span class="g-hora">' + t.hora + (t.fim ? '–' + t.fim : '') + '</span> ' : ''}${gmlEsc(t.titulo)}</div>
+    <div class="g-kf"><span class="g-tag b">${gmlEsc(tag)}</span><span><button class="g-mini" title="Abrir no Google Agenda" onclick="window.open('https://calendar.google.com/calendar/r/day/${d.replace(/-/g, '/')}','_blank')">↗️</button></span></div></div>`;
   if (virtual) botoes = `<button class="g-mini" title="Abrir no QG" onclick="navigate('${t.ir}')">${st === 'feita' ? '✅' : '↗️'}</button>`;
   else if (off) botoes = `<span class="g-tag">${st}</span><button class="g-mini" onclick="gmlMenu('t','${t.id}')">⋯</button>`;
   else botoes = `<button class="g-mini ${locked ? 'lock' : ''}" title="${locked ? 'Feche as missões de hoje primeiro' : 'Concluir'}" onclick="gmlTarefaFeita('${t.id}')">${locked ? '🔒' : st === 'feita' ? '↩️' : '✅'}</button><button class="g-mini" onclick="gmlMenu('t','${t.id}')">⋯</button>`;
   return `<div class="g-kc ${st === 'feita' ? 'done' : ''} ${off ? 'off' : ''} ${atrasada ? 'late' : ''}" title="${gmlEsc(t.obs || '')}">
-    <div class="g-kt">${gmlEsc(t.titulo)}${t.valor ? ' · ' + gmlMoney(t.valor) : ''}</div>
+    <div class="g-kt">${t.hora ? '<span class="g-hora">' + t.hora + '</span> ' : ''}${gmlEsc(t.titulo)}${t.valor ? ' · ' + gmlMoney(t.valor) : ''}</div>
     <div class="g-kf"><span class="g-tag ${virtual ? 'y' : tipo.k}">${gmlEsc(tag)}</span>${atrasada ? '<span class="g-tag r">atrasada</span>' : ''}<span>${botoes}</span></div></div>`;
 }
 
@@ -698,7 +708,7 @@ function gmlTick(primeiro) {
 }
 
 // ---------------- ações ----------------
-function gmlSalvar() { saveData(); renderGame(); }
+function gmlSalvar() { saveData(); renderGame(); gmlGcalAgendar(); }
 
 function gmlTimer(k, id) {
   const r = db.gml.running, hoje = gmlD();
@@ -837,7 +847,8 @@ function gmlNovaTarefa(d, id) {
     <div class="form-group"><label class="form-label">Missão</label><input class="form-control" id="gmlTt" value="${gmlEsc(t.titulo)}" placeholder="Ex.: Roteiro dos reels do Beto"></div>
     <div class="form-row"><div class="form-group"><label class="form-label">Tipo</label><select class="form-control" id="gmlTk">${gmlOpcoesTipo(t.tipo)}</select></div>
     <div class="form-group"><label class="form-label">Cliente</label><select class="form-control" id="gmlTc">${gmlOpcoesCliente(t.cliente)}</select></div>
-    <div class="form-group"><label class="form-label">Dia</label><input type="date" class="form-control" id="gmlTd" value="${t.data}"></div></div>
+    <div class="form-group"><label class="form-label">Dia</label><input type="date" class="form-control" id="gmlTd" value="${t.data}"></div>
+    <div class="form-group"><label class="form-label">Hora <small>(opcional)</small></label><input type="time" class="form-control" id="gmlTh" value="${gmlEsc(t.hora || '')}"></div></div>
     <div class="form-group"><label class="form-label">Observação</label><input class="form-control" id="gmlTo" value="${gmlEsc(t.obs || '')}"></div>
     <button class="btn btn-primary" onclick="gmlSalvarTarefa('${id || ''}')">${id ? 'Salvar' : 'Adicionar'}</button></div>`);
   setTimeout(() => document.getElementById('gmlTt')?.focus(), 30);
@@ -846,7 +857,7 @@ function gmlEditarTarefa(id) { gmlNovaTarefa(null, id); }
 function gmlSalvarTarefa(id) {
   const titulo = document.getElementById('gmlTt').value.trim();
   if (!titulo) return;
-  const dados = { titulo, tipo: document.getElementById('gmlTk').value, cliente: document.getElementById('gmlTc').value || null, data: document.getElementById('gmlTd').value || gmlD(), obs: document.getElementById('gmlTo').value.trim() };
+  const dados = { titulo, tipo: document.getElementById('gmlTk').value, cliente: document.getElementById('gmlTc').value || null, data: document.getElementById('gmlTd').value || gmlD(), hora: document.getElementById('gmlTh').value || '', obs: document.getElementById('gmlTo').value.trim() };
   if (dados.cliente && dados.tipo === 'pessoal') dados.tipo = 'cliente';
   if (id) Object.assign(db.gml.tarefas.find(x => x.id === id), dados);
   else db.gml.tarefas.push(Object.assign({ id: gmlId(), st: 'pendente', origem: 'app', criado_em: new Date().toISOString() }, dados));
@@ -1005,6 +1016,13 @@ function gmlAjustes() {
       <div class="form-group"><label class="form-label">Moeda vale (dias)</label><input class="form-control" type="number" id="gmlCm" value="${gmlEsc(C.moeda_dias)}"></div>
       <div class="form-group"><label class="form-label">Meta de XP no dia</label><input class="form-control" type="number" id="gmlCx" value="${gmlEsc(C.xp_meta_dia)}"></div>
       <div class="form-group"><label class="form-label">Meta do índice</label><input class="form-control" type="number" id="gmlCi" value="${gmlEsc(C.meta_indice)}"></div></div>
+    <div class="g-ajt">📅 Google Agenda <small>cards e contas viram eventos com alerta · seus compromissos aparecem no kanban</small></div>
+    <div class="form-row"><div class="form-group" style="flex:3"><label class="form-label">Endereço do Apps Script (termina em /exec)</label><input class="form-control" id="gmlGu" value="${gmlEsc(C.gcal_url)}" placeholder="https://script.google.com/macros/s/.../exec"></div>
+      <div class="form-group" style="flex:2"><label class="form-label">Chave</label><input class="form-control" id="gmlGk" value="${gmlEsc(C.gcal_chave)}" placeholder="a mesma do script"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Hora padrão (card sem hora)</label><input class="form-control" type="time" id="gmlGh" value="${gmlEsc(C.gcal_hora)}"></div>
+      <div class="form-group"><label class="form-label">Alerta (min antes)</label><input class="form-control" type="number" id="gmlGa" value="${gmlEsc(C.gcal_alerta)}"></div>
+      <div class="form-group"><label class="form-label">&nbsp;</label><button class="btn btn-outline" onclick="gmlGcalTestar()">Testar conexão</button></div></div>
+    <div class="g-hint" id="gmlGst">${gmlGcalStatus()}</div>
     <button class="btn btn-primary" onclick="gmlSalvarAjustes()">Salvar ajustes</button></div>`, true);
 }
 function gmlAjNovaRot() {
@@ -1058,8 +1076,94 @@ function gmlSalvarAjustes() {
   C.moeda_dias = parseInt(document.getElementById('gmlCm').value, 10) || 7;
   C.xp_meta_dia = parseInt(document.getElementById('gmlCx').value, 10) || 150;
   C.meta_indice = parseInt(document.getElementById('gmlCi').value, 10) || 70;
+  const gUrlAntes = C.gcal_url + '|' + C.gcal_chave;
+  C.gcal_url = document.getElementById('gmlGu').value.trim();
+  C.gcal_chave = document.getElementById('gmlGk').value.trim();
+  C.gcal_hora = document.getElementById('gmlGh').value || '09:00';
+  const ga = parseInt(document.getElementById('gmlGa').value, 10); C.gcal_alerta = isNaN(ga) ? 30 : Math.max(0, ga);
+  if (gUrlAntes !== C.gcal_url + '|' + C.gcal_chave) { gmlGcalUltimo = ''; try { localStorage.removeItem('gml_gcal_ultimo'); } catch (e) { /* ok */ } gmlGcalIniciar(); }
   if (db.gml.running && !(db.gml.running.k === 'm' ? g.rotina : g.clientes).some(x => x.id === db.gml.running.id)) gmlPararTimer();
   closeModal(); gmlToast('⚙️', 'Ajustes salvos.'); gmlSalvar();
+}
+
+// ---------------- Google Agenda ----------------
+// Fala com um Google Apps Script na conta do Biel (código em google-agenda/Codigo.gs):
+//   POST {acao:'sync'}  → cards e contas de hoje até +60 dias viram eventos na agenda "Game My Life" (com alerta)
+//   GET  ?acao=eventos  → compromissos das outras agendas aparecem no kanban (não contam na ofensiva)
+const GML_GCAL_DIAS = 60;
+let gmlGcalEventos = {};      // 'AAAA-MM-DD' → [{ tipo:'agenda', titulo, hora, fim, agenda }]
+let gmlGcalUltimo = (function () { try { return localStorage.getItem('gml_gcal_ultimo') || ''; } catch (e) { return ''; } })();
+let gmlGcalTimer = null, gmlGcalLeitura = null, gmlGcalInfo = { lido: null, enviado: null, erro: null };
+
+function gmlGcalOn() { const C = db.gml && db.gml.config; return !!(C && C.gcal_url && C.gcal_chave && gmlAtivo()); }
+function gmlGcalStatus() {
+  if (!gmlGcalOn()) return 'Ainda não ligado. Siga o passo a passo do README em google-agenda/ e cole aqui o endereço e a chave.';
+  const i = gmlGcalInfo, h = x => x ? x.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—';
+  return (i.erro ? '⚠️ ' + gmlEsc(i.erro) + ' · ' : '✅ Ligado · ') + 'agenda lida às ' + h(i.lido) + ' · enviado às ' + h(i.enviado);
+}
+function gmlGcalIniciar() {
+  if (!gmlGcalOn()) return;
+  gmlGcalLer(); gmlGcalAgendar(1500);
+  if (!gmlGcalLeitura) gmlGcalLeitura = setInterval(() => { gmlGcalLer(); gmlGcalAgendar(0); }, 15 * 60 * 1000);
+}
+// O que vai para a agenda: cards do kanban e contas do QG, de hoje até +60 dias (rotina diária fica de fora).
+function gmlGcalItens() {
+  const hoje = gmlD(), ate = gmlAdd(hoje, GML_GCAL_DIAS), its = [];
+  db.gml.tarefas.filter(t => t.data >= hoje && t.data <= ate).forEach(t => {
+    let titulo = t.titulo;
+    if (t.tipo === 'cliente' && t.cliente) { const c = db.gml.clientes.find(x => x.id === t.cliente); if (c && !titulo.toLowerCase().includes(c.nome.toLowerCase())) titulo = c.nome + ' · ' + titulo; }
+    if (t.valor) titulo += ' · ' + gmlMoney(t.valor);
+    its.push({ id: 't-' + t.id, titulo, data: t.data, hora: t.hora || '', obs: t.obs || '', st: t.st || 'pendente' });
+  });
+  for (let d = hoje; d <= ate; d = gmlAdd(d, 1)) gmlContas(d).forEach(c => its.push({ id: 'c-' + c.id + '-' + d, titulo: '💸 ' + c.titulo + (c.valor ? ' · ' + gmlMoney(c.valor) : ''), data: d, hora: '', obs: 'Conta do QG Finanças', st: c.st }));
+  return { de: hoje, ate, itens: its };
+}
+function gmlGcalAgendar(espera) {
+  if (!gmlGcalOn()) return;
+  clearTimeout(gmlGcalTimer);
+  gmlGcalTimer = setTimeout(gmlGcalEnviar, espera == null ? 4000 : espera);
+}
+async function gmlGcalEnviar() {
+  if (!gmlGcalOn()) return;
+  const C = db.gml.config, pac = gmlGcalItens();
+  const corpo = { acao: 'sync', de: pac.de, ate: pac.ate, hora_padrao: C.gcal_hora || '09:00', alerta: +C.gcal_alerta || 0, itens: pac.itens };
+  const assinatura = JSON.stringify(corpo);
+  if (assinatura === gmlGcalUltimo) return; // nada mudou desde o último envio deste aparelho
+  try {
+    // text/plain = sem preflight de CORS; o Apps Script lê e.postData.contents
+    const r = await fetch(C.gcal_url, { method: 'POST', body: JSON.stringify(Object.assign({ chave: C.gcal_chave }, corpo)) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.erro === 'chave' ? 'chave errada' : (j.erro || 'erro no script'));
+    gmlGcalUltimo = assinatura; try { localStorage.setItem('gml_gcal_ultimo', assinatura); } catch (e) { /* ok */ }
+    gmlGcalInfo.enviado = new Date(); gmlGcalInfo.erro = null;
+  } catch (e) { gmlGcalInfo.erro = 'Não consegui enviar para a agenda (' + (e.message || e) + ')'; }
+  gmlGcalAtualizarStatus();
+}
+async function gmlGcalLer() {
+  if (!gmlGcalOn()) return;
+  const C = db.gml.config, hoje = gmlD();
+  const u = C.gcal_url + (C.gcal_url.includes('?') ? '&' : '?') + 'acao=eventos&chave=' + encodeURIComponent(C.gcal_chave) + '&de=' + gmlAdd(hoje, -7) + '&ate=' + gmlAdd(hoje, GML_GCAL_DIAS);
+  try {
+    const j = await (await fetch(u)).json();
+    if (!j.ok) throw new Error(j.erro === 'chave' ? 'chave errada' : (j.erro || 'erro no script'));
+    const novo = {};
+    (j.eventos || []).forEach(ev => { (novo[ev.data] = novo[ev.data] || []).push({ tipo: 'agenda', id: ev.id, titulo: ev.titulo, hora: ev.hora || '', fim: ev.fim || '', agenda: ev.agenda || 'Agenda', st: 'agenda' }); });
+    const mudou = JSON.stringify(novo) !== JSON.stringify(gmlGcalEventos);
+    gmlGcalEventos = novo; gmlGcalInfo.lido = new Date(); gmlGcalInfo.erro = null;
+    const modalAberto = document.getElementById('modalOverlay')?.classList.contains('open');
+    if (mudou && typeof currentPage !== 'undefined' && currentPage === 'game' && !modalAberto) renderGame();
+  } catch (e) { gmlGcalInfo.erro = 'Não consegui ler a agenda (' + (e.message || e) + ')'; }
+  gmlGcalAtualizarStatus();
+}
+function gmlGcalAtualizarStatus() { const el = document.getElementById('gmlGst'); if (el) el.innerHTML = gmlGcalStatus(); }
+async function gmlGcalTestar() {
+  const url = document.getElementById('gmlGu').value.trim(), chave = document.getElementById('gmlGk').value.trim(), el = document.getElementById('gmlGst');
+  if (!url || !chave) { el.textContent = 'Preencha o endereço e a chave.'; return; }
+  el.textContent = 'Testando…';
+  try {
+    const j = await (await fetch(url + (url.includes('?') ? '&' : '?') + 'acao=ping&chave=' + encodeURIComponent(chave))).json();
+    el.innerHTML = j.ok ? '✅ Conectado à agenda de <b>' + gmlEsc(j.conta || 'Google') + '</b>. Clique em Salvar ajustes.' : '⚠️ ' + (j.erro === 'chave' ? 'A chave não bate com a do script.' : gmlEsc(j.erro || 'erro'));
+  } catch (e) { el.textContent = '⚠️ Não respondeu. Confira se a implantação está como "Qualquer pessoa" e se o endereço termina em /exec.'; }
 }
 
 // ---------------- avisos ----------------
