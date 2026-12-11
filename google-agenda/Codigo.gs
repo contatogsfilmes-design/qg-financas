@@ -10,6 +10,7 @@
 const CHAVE = 'TROQUE-POR-UMA-CHAVE-SECRETA';
 const NOME_AGENDA = 'Game My Life';
 const DURACAO_MIN = 30; // duração de cada evento criado pelo jogo
+const MAX_POR_VEZ = 60; // o Google barra quem cria eventos demais de uma vez; o QG manda de novo até terminar
 
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -79,10 +80,11 @@ function sincronizar(b) {
     if (existentes[id]) ev.deleteEvent(); else existentes[id] = ev; // duplicado: apaga
   });
   const vistos = {};
-  let criados = 0, alterados = 0, apagados = 0;
+  let criados = 0, alterados = 0, apagados = 0, incompleto = false;
   (b.itens || []).forEach(function (it) {
     vistos[it.id] = true;
     let ev = existentes[it.id];
+    if (criados + alterados >= MAX_POR_VEZ) { incompleto = true; return; } // o resto vai na próxima rodada
     if (it.st === 'cancelada' || it.st === 'adiada') { if (ev) { ev.deleteEvent(); apagados++; } return; }
     const feita = it.st === 'feita' || it.st === 'folga';
     const titulo = (feita ? '✅ ' : '') + it.titulo;
@@ -93,13 +95,13 @@ function sincronizar(b) {
     const sig = [titulo, s.getTime(), desc, feita, alerta].join('|');
     if (ev && ev.getTag('gml_sig') === sig) return;   // já está igual
     if (ev) { ev.setTitle(titulo); ev.setTime(s, f); ev.setDescription(desc); alterados++; }
-    else { ev = cal.createEvent(titulo, s, f, { description: desc }); ev.setTag('gml_id', it.id); criados++; }
+    else { ev = cal.createEvent(titulo, s, f, { description: desc }); ev.setTag('gml_id', it.id); criados++; Utilities.sleep(200); }
     ev.removeAllReminders();
     if (!feita) ev.addPopupReminder(alerta);
     ev.setTag('gml_sig', sig);
   });
   Object.keys(existentes).forEach(function (id) { if (!vistos[id]) { existentes[id].deleteEvent(); apagados++; } });
-  return { criados: criados, alterados: alterados, apagados: apagados };
+  return { criados: criados, alterados: alterados, apagados: apagados, incompleto: incompleto };
 }
 
 // Rode esta função uma vez no editor (▶ Executar) para autorizar o acesso à agenda.

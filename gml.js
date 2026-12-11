@@ -160,20 +160,29 @@ function gmlStC(d, c) {
 function gmlAreaTarefa(t) { return t.tipo === 'cliente' || t.tipo === 'freela' ? 'trabalho' : t.tipo === 'dj' ? 'dj' : 'rotina'; }
 
 // Contas a pagar do QG que vencem no dia d (custos mensais do perfil principal e pendências).
+// Custos mensais se repetem todo mês (do mês atual em diante); o "pago" só vale para o mês atual.
+// Faturas de cartão entram no dia de vencimento do cartão; o valor só aparece na próxima a vencer.
 function gmlContas(d) {
   const out = [];
-  const mes = d.slice(0, 7);
-  if (mes === gmlD().slice(0, 7)) {
+  const mes = d.slice(0, 7), mesAtual = gmlD().slice(0, 7);
+  if (mes >= mesAtual) {
+    const atual = mes === mesAtual;
     const perfil = (typeof _getPerfis === 'function' ? _getPerfis()[0] : null) || 'Eu';
     const [y, m] = mes.split('-').map(Number);
     const ult = new Date(y, m, 0).getDate();
+    const noDia = dia => { dia = parseInt(dia, 10); return !!dia && mes + '-' + String(Math.min(dia, ult)).padStart(2, '0') === d; };
     (db.custos_mensais || []).forEach(c => {
       if ((c.perfil || 'Eu') !== perfil) return;
-      if (c.mes_inicio && mes < c.mes_inicio) return;
-      const dia = parseInt(c.dia_vencimento, 10);
-      if (!dia) return;
-      if (mes + '-' + String(Math.min(dia, ult)).padStart(2, '0') !== d) return;
-      out.push({ virtual: true, id: 'custo-' + c.id, data: d, titulo: 'Pagar ' + c.nome, valor: (+c.valor || 0) + (+c.valor_atrasado || 0), tipo: 'conta', st: c.pago ? 'feita' : 'pendente', ir: 'custos' });
+      if (typeof _custoAtivoNoMes === 'function' ? !_custoAtivoNoMes(c, mes) : (c.mes_inicio && mes < c.mes_inicio)) return;
+      if (!noDia(c.dia_vencimento)) return;
+      out.push({ virtual: true, id: 'custo-' + c.id, data: d, titulo: 'Pagar ' + c.nome, valor: (+c.valor || 0) + (atual ? (+c.valor_atrasado || 0) : 0), tipo: 'conta', st: atual && c.pago ? 'feita' : 'pendente', ir: 'custos' });
+    });
+    (db.bancos_saldo || []).filter(b => b.tipo === 'credito' && (typeof _perfilDoCartao !== 'function' || _perfilDoCartao(b) === perfil)).forEach(card => {
+      if (!noDia(card.vencimento_fatura)) return;
+      const aberta = typeof _faturaAbertaCartao === 'function' ? +_faturaAbertaCartao(card.id) || 0 : 0;
+      const proxima = gmlProximoVenc(card.vencimento_fatura) === d;
+      if (proxima && aberta <= 0.004) return; // nada a pagar nesta fatura
+      out.push({ virtual: true, id: 'fatura-' + card.id, data: d, titulo: 'Pagar fatura ' + (card.nome || 'cartão'), valor: proxima ? aberta : 0, tipo: 'conta', st: 'pendente', ir: 'custos' });
     });
   }
   (db.pendencias || []).forEach(p => (p.entradas || []).forEach(e => {
@@ -183,6 +192,18 @@ function gmlContas(d) {
     out.push({ virtual: true, id: 'pend-' + e.id, data: d, titulo: 'Pagar ' + (p.pessoa || 'pendência'), valor: Math.max(0, falta), tipo: 'conta', st: (e.pago || falta <= 0.01) ? 'feita' : 'pendente', ir: 'pendencias' });
   }));
   return out;
+}
+
+// Próxima data (hoje ou depois) em que cai o dia de vencimento "dia".
+function gmlProximoVenc(dia) {
+  dia = parseInt(dia, 10); if (!dia) return null;
+  const h = gmlD(); const [y, m] = h.split('-').map(Number);
+  for (let i = 0; i < 2; i++) {
+    const ult = new Date(y, m - 1 + i + 1, 0);
+    const d = gmlD(new Date(ult.getFullYear(), ult.getMonth(), Math.min(dia, ult.getDate())));
+    if (d >= h) return d;
+  }
+  return null;
 }
 
 // Tudo que é obrigatório no dia d. Contas do QG só contam no dia de hoje (o app não guarda quando foram pagas).
@@ -1088,9 +1109,10 @@ function gmlSalvarAjustes() {
 
 // ---------------- Google Agenda ----------------
 // Fala com um Google Apps Script na conta do Biel (código em google-agenda/Codigo.gs):
-//   POST {acao:'sync'}  → cards e contas de hoje até +60 dias viram eventos na agenda "Game My Life" (com alerta)
+//   POST {acao:'sync'}  → cards e contas de hoje até +1 ano viram eventos na agenda "Game My Life" (com alerta)
 //   GET  ?acao=eventos  → compromissos das outras agendas aparecem no kanban (não contam na ofensiva)
-const GML_GCAL_DIAS = 60;
+const GML_GCAL_DIAS = 60;    // leitura: compromissos da agenda que aparecem no kanban
+const GML_GCAL_ENVIO = 365;  // envio: cards e todas as contas do próximo ano viram eventos
 let gmlGcalEventos = {};      // 'AAAA-MM-DD' → [{ tipo:'agenda', titulo, hora, fim, agenda }]
 let gmlGcalUltimo = (function () { try { return localStorage.getItem('gml_gcal_ultimo') || ''; } catch (e) { return ''; } })();
 let gmlGcalTimer = null, gmlGcalLeitura = null, gmlGcalInfo = { lido: null, enviado: null, erro: null };
@@ -1106,9 +1128,9 @@ function gmlGcalIniciar() {
   gmlGcalLer(); gmlGcalAgendar(1500);
   if (!gmlGcalLeitura) gmlGcalLeitura = setInterval(() => { gmlGcalLer(); gmlGcalAgendar(0); }, 15 * 60 * 1000);
 }
-// O que vai para a agenda: cards do kanban e contas do QG, de hoje até +60 dias (rotina diária fica de fora).
+// O que vai para a agenda: cards do kanban e contas do QG, de hoje até +1 ano (rotina diária fica de fora).
 function gmlGcalItens() {
-  const hoje = gmlD(), ate = gmlAdd(hoje, GML_GCAL_DIAS), its = [];
+  const hoje = gmlD(), ate = gmlAdd(hoje, GML_GCAL_ENVIO), its = [];
   db.gml.tarefas.filter(t => t.data >= hoje && t.data <= ate).forEach(t => {
     let titulo = t.titulo;
     if (t.tipo === 'cliente' && t.cliente) { const c = db.gml.clientes.find(x => x.id === t.cliente); if (c && !titulo.toLowerCase().includes(c.nome.toLowerCase())) titulo = c.nome + ' · ' + titulo; }
@@ -1134,6 +1156,8 @@ async function gmlGcalEnviar() {
     const r = await fetch(C.gcal_url, { method: 'POST', body: JSON.stringify(Object.assign({ chave: C.gcal_chave }, corpo)) });
     const j = await r.json();
     if (!j.ok) throw new Error(j.erro === 'chave' ? 'chave errada' : (j.erro || 'erro no script'));
+    gmlGcalInfo.enviado = new Date(); gmlGcalInfo.erro = null;
+    if (j.incompleto) { gmlGcalInfo.erro = 'Enviando para a agenda aos poucos… (' + (j.criados || 0) + ' novos nesta rodada)'; gmlGcalAtualizarStatus(); gmlGcalAgendar(20000); return; }
     gmlGcalUltimo = assinatura; try { localStorage.setItem('gml_gcal_ultimo', assinatura); } catch (e) { /* ok */ }
     gmlGcalInfo.enviado = new Date(); gmlGcalInfo.erro = null;
   } catch (e) { gmlGcalInfo.erro = 'Não consegui enviar para a agenda (' + (e.message || e) + ')'; }

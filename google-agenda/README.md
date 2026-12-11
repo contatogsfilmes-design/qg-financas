@@ -1,7 +1,7 @@
 # Google Agenda no QG Finanças (Game My Life)
 
 O que faz:
-- **QG → Agenda:** os cards do kanban (download mental) e as contas do QG, de hoje até 60 dias para a frente, viram eventos numa agenda separada chamada **Game My Life**, com alerta no celular (padrão: 30 min antes). Card sem hora entra às 09:00, e isso pode ser mudado em ⚙️. Card feito fica com ✅ e sem alerta. Card cancelado ou adiado sai da agenda.
+- **QG → Agenda:** os cards do kanban (download mental) e **todas as contas** do QG, de hoje até 1 ano para a frente, viram eventos. Entram os custos mensais (todo mês, respeitando o mês de início e o fim dos parcelados), as faturas de cartão (no dia de vencimento do cartão) e as pendências. Todos vão numa agenda separada chamada **Game My Life**, com alerta no celular (padrão: 30 min antes). Card sem hora entra às 09:00, e isso pode ser mudado em ⚙️. Card feito fica com ✅ e sem alerta. Card cancelado ou adiado sai da agenda.
 - **Agenda → QG:** os compromissos das suas outras agendas aparecem no kanban em azul tracejado, como 📅. Eles **não** contam na ofensiva.
 
 O QG fala com um script pequeno que roda na sua própria conta Google (Apps Script). Não precisa de servidor nem de projeto no Google Cloud.
@@ -31,4 +31,5 @@ Cole a versão nova e vá em **Implantar → Gerenciar implantações → ✏️
 ## Cuidados
 - Não edite os eventos da agenda "Game My Life" direto no Google: a próxima sincronização desfaz. Mude no QG.
 - Eventos que você criar à mão nessa agenda não são tocados.
-- As contas de Custos Mensais só entram para o mês atual (regra do QG). As do mês seguinte entram quando o mês virar.
+- "Pago" só vale para o mês atual (regra do QG). Os meses seguintes sempre aparecem em aberto, e a fatura de cartão só mostra o valor na próxima a vencer.
+- Na primeira vez são centenas de eventos. O script cria 60 por rodada, porque o Google barra quem cria rápido demais, e o QG manda de novo a cada 20 s até terminar. Deixe o QG aberto uns minutos.
