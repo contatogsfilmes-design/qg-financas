@@ -219,6 +219,16 @@
 .gml-modal .g-dias{display:flex;gap:2px}
 .gml-modal .g-dia{display:flex;flex-direction:column;align-items:center;font-size:10px;color:var(--text3)}
 
+/* lista do que falta hoje */
+.gml .g-verfalta{margin:0 0 12px}
+.gml-modal .g-fh{font-family:'JetBrains Mono',monospace;font-size:11px;letter-spacing:.06em;color:var(--text3);margin:16px 0 6px}
+.gml-modal .g-fi{display:grid;grid-template-columns:34px minmax(0,1fr) auto 28px;gap:10px;align-items:center;background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:9px 10px;margin-bottom:6px}
+.gml-modal .g-fi.run{border-color:#F26A3B}
+.gml-modal .g-fic{font-size:20px;text-align:center}
+.gml-modal .g-fav{display:inline-flex;width:30px;height:30px;border-radius:9px;align-items:center;justify-content:center;font-family:'Anton',sans-serif;font-size:15px;color:#fff}
+.gml-modal .g-fn b{display:block;font-size:14px;line-height:1.25;color:var(--text);overflow-wrap:anywhere}
+.gml-modal .g-fn small{font-size:12px;color:var(--text3)}
+
 /* toasts */
 .g-toasts{position:fixed;top:18px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:10000}
 .g-toast{background:#221D1B;color:#fff;border-radius:16px;padding:11px 16px;font-size:14px;font-weight:800;font-family:'Nunito',sans-serif;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);animation:gDrop .35s ease}

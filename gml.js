@@ -367,8 +367,8 @@ function renderGame() {
           <div class="g-mono g-date">${gmlEsc(dataLbl)}</div>
         </div>
         <div class="g-pills">
-          <div class="g-pill" title="Dias seguidos com tudo de hoje fechado">🔥 ${of.n}<span>DIAS</span></div>
-          <div class="g-pill" title="Pontos de evolução hoje">⚡ <span id="gmlXpPill">${xp}</span><span>XP HOJE</span></div>
+          <div class="g-pill g-click" title="Dias seguidos com tudo fechado. Clique para ver o que falta hoje" onclick="gmlVerFaltam()">🔥 ${of.n}<span>DIAS</span></div>
+          <div class="g-pill g-click" title="Pontos de evolução hoje. Clique para ver o que falta" onclick="gmlVerFaltam()">⚡ <span id="gmlXpPill">${xp}</span><span>XP HOJE</span></div>
           <div class="g-pill" title="Moedas de folga guardadas (valem ${C.moeda_dias} dias)">🪙 ${carteira.length}<span>FOLGAS</span></div>
           <div class="g-pill" title="Dinheiro físico (carteira) do QG">💵 ${gmlMoney(db.dinheiro_fisico || 0)}<span>NA MÃO</span></div>
           <div class="g-pill" title="Índice Biel 2027 (provisório)">🦖 ${idx}<span>/100</span></div>
@@ -376,14 +376,15 @@ function renderGame() {
         </div>
       </div>
 
-      <section class="g-hero">
+      <section class="g-hero g-click" title="Ver as missões que faltam hoje" onclick="gmlVerFaltam()">
         <div class="g-ring">
           <svg width="110" height="110" viewBox="0 0 110 110"><circle cx="55" cy="55" r="46" stroke="#3A322E" stroke-width="12" fill="none"/><circle cx="55" cy="55" r="46" stroke="#3FA765" stroke-width="12" fill="none" stroke-linecap="round" stroke-dasharray="289" stroke-dashoffset="${289 - 289 * (its.length ? feitos / its.length : 0)}"/></svg>
           <div class="g-ringc"><b>${feitos}/${its.length}</b><span>MISSÕES</span></div>
         </div>
         <div class="g-mid">
           <div class="g-anton g-htitle">${falta === 0 && its.length ? 'Dia perfeito, Biel!' : falta <= 3 ? 'Quase lá!' : 'Bora, Biel!'}</div>
-          <p>${falta === 0 && its.length ? 'Ofensiva garantida. Tempo extra agora vira moeda de folga.' : `Faltam ${falta} missões pra manter a ofensiva de ${of.base} dias.`}</p>
+          <p>${falta === 0 && its.length ? 'Ofensiva garantida. Tempo extra agora vira moeda de folga.' : `${falta === 1 ? 'Falta 1 missão' : `Faltam ${falta} missões`} pra manter a ofensiva de ${of.base} ${of.base === 1 ? 'dia' : 'dias'}.`}</p>
+          ${falta ? '<button class="g-btn sm g-verfalta">📋 Ver o que falta</button>' : ''}
           <div class="g-xpbar"><i style="width:${Math.min(100, xp / C.xp_meta_dia * 100)}%"></i></div>
           <div class="g-metaxp"><span>${xp} / ${C.xp_meta_dia} XP</span><span>DIA PERFEITO = +${C.bonus_dia} XP</span></div>
         </div>
@@ -416,9 +417,64 @@ function renderGame() {
   </div>`;
   gmlDesenharEvo(hoje);
   gmlDesenharFin();
+  if (gmlListaAberta()) gmlVerFaltam();
   gmlTick(true);
   gmlNotificarDia(hoje, its);
 }
+
+// ---------------- lista do que falta hoje (abre pelo painel do topo) ----------------
+let gmlDaLista = false; // o menu ⋯ foi aberto pela lista? então volta pra ela depois da ação
+function gmlListaAberta() { return !!document.getElementById('gmlFaltam') && !!document.getElementById('modalOverlay')?.classList.contains('open'); }
+function gmlVerFaltam() {
+  const hoje = gmlD();
+  const its = gmlItens(hoje), abertas = its.filter(i => !gmlFechado(i.st));
+  const n = abertas.length;
+  const titulo = !its.length ? 'Nenhuma missão hoje' : !n ? 'Dia perfeito!' : n === 1 ? 'Falta 1 missão hoje' : `Faltam ${n} missões hoje`;
+  const grupos = Object.keys(GML_PERIODOS).map(p => [GML_PERIODOS[p], abertas.filter(i => i.k === 'm' && (i.r.periodo || 'manha') === p)]);
+  grupos.push(['💼 CLIENTES', abertas.filter(i => i.k === 'c')]);
+  grupos.push(['🧠 CARDS DE HOJE', abertas.filter(i => i.k === 't').sort((a, b) => (a.t.hora || '99').localeCompare(b.t.hora || '99'))]);
+  grupos.push(['💸 CONTAS QUE VENCEM HOJE', abertas.filter(i => i.k === 'v')]);
+  const corpo = n
+    ? `<p>${its.length - n} de ${its.length} fechadas. Feche estas e ganhe <b>+${db.gml.config.bonus_dia} XP</b> de dia perfeito.</p>`
+      + grupos.filter(g => g[1].length).map(g => `<div class="g-fh">${g[0]} · ${g[1].length}</div>` + g[1].map(i => gmlHtmlFalta(hoje, i)).join('')).join('')
+    : `<p>${its.length ? 'Tudo fechado por hoje. Ofensiva garantida! 🦖' : 'Ajuste a rotina em ⚙️ ou crie um card no kanban.'}</p>`;
+  if (gmlListaAberta()) { // só atualiza, sem perder a rolagem
+    document.getElementById('modalTitle').textContent = titulo;
+    document.getElementById('gmlFaltam').innerHTML = corpo;
+  } else openModal(titulo, `<div class="gml-modal" id="gmlFaltam">${corpo}</div>`);
+}
+
+function gmlHtmlFalta(hoje, i) {
+  const C = db.gml.config, run = db.gml.running;
+  let ic, nome, sub, acao, menu = '', on = false;
+  const timer = (k, id, secs, meta) => {
+    on = !!run && run.k === k && run.id === id && run.d === hoje;
+    sub = `<span data-gml-clock="${k}:${id}">${gmlFmt(secs)}</span> de ${meta} min`;
+    acao = `<button class="btn btn-sm ${on ? 'btn-outline' : 'btn-primary'}" onclick="gmlTimer('${k}','${id}')">${on ? '⏸ Pausar' : '▶ Iniciar'}</button>`;
+  };
+  if (i.k === 'm') {
+    ic = gmlEsc(i.r.emoji || '•'); nome = gmlNomeM(i.r);
+    if (i.r.tipo === 'timer') timer('m', i.r.id, gmlSecsM(hoje, i.r.id), gmlMeta(i.r));
+    else { sub = `+${C.xp_check} XP`; acao = `<button class="btn btn-sm btn-primary" onclick="gmlCheck('${i.r.id}')">✓ Concluir</button>`; }
+    menu = i.r.id;
+  } else if (i.k === 'c') {
+    ic = `<span class="g-fav" style="background:${gmlEsc(i.c.cor || '#968B84')}">${gmlEsc((i.c.nome || '?')[0])}</span>`; nome = i.c.nome;
+    timer('c', i.c.id, gmlSecsC(hoje, i.c.id), +i.c.meta || 30);
+    menu = i.c.id;
+  } else if (i.k === 't') {
+    const cli = i.t.cliente && db.gml.clientes.find(c => c.id === i.t.cliente);
+    ic = '📌'; nome = i.t.titulo;
+    sub = (i.t.hora ? i.t.hora + ' · ' : '') + gmlEsc(cli ? cli.nome : (GML_TIPOS[i.t.tipo] || GML_TIPOS.pessoal).n) + ` · +${C.xp_tarefa} XP`;
+    acao = `<button class="btn btn-sm btn-primary" onclick="gmlTarefaFeita('${i.t.id}')">✓ Concluir</button>`;
+    menu = i.t.id;
+  } else {
+    ic = '💸'; nome = i.t.titulo; sub = (i.t.valor ? gmlMoney(i.t.valor) + ' · ' : '') + 'marque como paga no QG';
+    acao = `<button class="btn btn-sm btn-outline" onclick="closeModal();navigate('${i.t.ir}')">Abrir ↗</button>`;
+  }
+  return `<div class="g-fi ${on ? 'run' : ''}"><div class="g-fic">${ic}</div><div class="g-fn"><b>${gmlEsc(nome)}</b><small>${sub}</small></div>${acao}${menu ? `<button class="g-mini" title="Cancelar, adiar, remarcar, moeda, lançar tempo" onclick="gmlMenu('${i.k}','${menu}',true)">⋯</button>` : '<span></span>'}</div>`;
+}
+// Fecha o menu ⋯ e, se ele veio da lista do que falta, volta pra ela.
+function gmlFecharMenu() { closeModal(); if (gmlDaLista) { gmlDaLista = false; gmlVerFaltam(); } }
 
 function gmlHtmlMissoes(hoje) {
   const rot = gmlRotinaDoDia(hoje);
@@ -710,8 +766,7 @@ function gmlTick(primeiro) {
   if (!r) return;
   const key = r.k + ':' + r.id;
   const secs = r.k === 'm' ? gmlSecsM(r.d, r.id) : gmlSecsC(r.d, r.id);
-  const clk = document.querySelector(`[data-gml-clock="${key}"]`);
-  if (clk) clk.textContent = gmlFmt(secs);
+  document.querySelectorAll(`[data-gml-clock="${key}"]`).forEach(clk => { clk.textContent = gmlFmt(secs); });
   const bar = document.querySelector(`[data-gml-bar="${key}"]`);
   const item = r.k === 'm' ? db.gml.rotina.find(x => x.id === r.id) : db.gml.clientes.find(x => x.id === r.id);
   if (bar && item) { const meta = r.k === 'm' ? gmlMeta(item) : (+item.meta || 30); bar.style.width = Math.min(100, Math.floor(secs / 60) / (meta || 1) * 100) + '%'; }
@@ -724,7 +779,7 @@ function gmlTick(primeiro) {
       else if (r.k === 'm') gmlToast('🪙', `+1 moeda de <b>${(GML_AREAS[item.area] || GML_AREAS.rotina).n}</b>`);
     }
     const modalAberto = document.getElementById('modalOverlay')?.classList.contains('open');
-    if (!modalAberto) renderGame();
+    if (!modalAberto || gmlListaAberta()) renderGame();
   }
 }
 
@@ -776,13 +831,14 @@ function gmlUsarMoeda(coinId, missaoId) {
   if (db.gml.running && db.gml.running.k === 'm' && db.gml.running.id === r.id) gmlPararTimer();
   gmlRecM(hoje, r.id, true).st = 'folga';
   db.gml.moedas_usadas.push({ id: c.id, area: c.area, usada_em: hoje, missao: r.id });
-  closeModal();
+  if (missaoId) gmlFecharMenu(); else closeModal();
   gmlToast('🪙', `Folga paga: <b>${gmlEsc(gmlNomeM(r))}</b> fica coberta hoje e a ofensiva continua.`);
   gmlComemorar(hoje);
   gmlSalvar();
 }
 
-function gmlMenu(k, id) {
+function gmlMenu(k, id, daLista) {
+  gmlDaLista = !!daLista;
   const hoje = gmlD();
   let nome, st, extra = '';
   if (k === 'm') {
@@ -816,7 +872,7 @@ function gmlFora(k, id, st) {
   if (k === 'm') { const rec = gmlRecM(hoje, id, true); rec.st = st; rec.motivo = motivo; if (db.gml.running && db.gml.running.id === id) gmlPararTimer(); }
   else if (k === 'c') { const dia = gmlDia(hoje, true); dia.cst[id] = st; if (db.gml.running && db.gml.running.id === id) gmlPararTimer(); }
   else { const t = db.gml.tarefas.find(x => x.id === id); t.st = st; t.motivo = motivo; }
-  closeModal();
+  gmlFecharMenu();
   gmlToast(st === 'cancelada' ? '❌' : '⏳', `Marcada como ${st} · ${gmlEsc(motivo)}`);
   gmlSalvar();
 }
@@ -826,7 +882,7 @@ function gmlReabrir(k, id) {
   if (k === 'm') { const rec = gmlRecM(hoje, id, true); delete rec.st; delete rec.motivo; db.gml.moedas_usadas = db.gml.moedas_usadas.filter(u => !(u.usada_em === hoje && u.missao === id)); }
   else if (k === 'c') { const dia = gmlDia(hoje, true); delete dia.cst[id]; }
   else { const t = db.gml.tarefas.find(x => x.id === id); t.st = 'pendente'; delete t.motivo; }
-  closeModal(); gmlSalvar();
+  gmlFecharMenu(); gmlSalvar();
 }
 
 function gmlRemarcar(k, id) {
@@ -841,7 +897,7 @@ function gmlRemarcar(k, id) {
     if (db.gml.running && db.gml.running.id === id) gmlPararTimer();
     db.gml.tarefas.push({ id: gmlId(), data: para, titulo: nome, tipo: k === 'c' ? 'cliente' : 'rotina', cliente: k === 'c' ? id : undefined, st: 'pendente', origem: 'remarcada', criado_em: new Date().toISOString() });
   }
-  closeModal(); gmlToast('📅', 'Remarcada pra ' + gmlBR(para)); gmlSalvar();
+  gmlFecharMenu(); gmlToast('📅', 'Remarcada pra ' + gmlBR(para)); gmlSalvar();
 }
 
 function gmlLancarTempo(k, id) {
@@ -856,7 +912,7 @@ function gmlSalvarTempo(k, id) {
   const hoje = gmlD();
   if (k === 'm') { const rec = gmlRecM(hoje, id, true); rec.seg = (rec.seg || 0) + m * 60; }
   else { const dia = gmlDia(hoje, true); dia.c[id] = (dia.c[id] || 0) + m * 60; }
-  closeModal(); gmlToast('⏱️', `+${m} min lançados.`); gmlComemorar(hoje); gmlSalvar();
+  gmlFecharMenu(); gmlToast('⏱️', `+${m} min lançados.`); gmlComemorar(hoje); gmlSalvar();
 }
 
 function gmlOpcoesTipo(sel) { return Object.entries(GML_TIPOS).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v.n}</option>`).join(''); }
