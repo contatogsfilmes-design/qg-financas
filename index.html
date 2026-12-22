@@ -4524,27 +4524,26 @@ function abrirExtratoAReceber(offset) {
       const mensal = parseFloat(c.valor_mensal||0);
       const recebidoMes = recebidoNoMes(c, mesRef);
       const valesPend = (c.vales||[]).filter(v=>!v.quitado).reduce((a,v)=>a+parseFloat(v.valor||0),0);
-      // Vale pendente desconta no mês atual; se o mês atual já foi pago, desconta no mês seguinte
-      let vales = 0;
-      if (!futuro) vales = valesPend;
-      else if (offset === 1 && recebidoNoMes(c, mesAtual) + valesPend >= mensal - 0.004 && recebidoNoMes(c, mesAtual) > 0) vales = valesPend;
+      // Vale pendente desconta no primeiro mês ainda não pago (atual ou seguinte)
+      const vales = (!futuro || mesRef === _mesDosVales(c)) ? valesPend : 0;
       const falta = Math.max(0, mensal - vales - recebidoMes);
       if (falta > 0.004) {
         const dataLabel = c.dia_pagamento ? (futuro ? `Dia ${c.dia_pagamento}/${mesRef.substring(5,7)}` : `Todo dia ${c.dia_pagamento}`) : 'Sem data fixa';
         itens.push({ nome: c.nome, valor: falta, dataLabel: dataLabel + (vales > 0 ? ` · −R$ ${fmtMoney(vales)} de vale` : ''), tipo: 'Mensal', parcial: recebidoMes > 0 });
       }
-    } else if (tipo === 'freelance' && !_freelaCompleto(c)) {
-      const prazoMes = (c.prazo_freelance||'').substring(0,7);
-      // Mês atual: todos os freelas pendentes. Meses futuros: só os com prazo naquele mês
-      if (!futuro || prazoMes === mesRef) {
-        const pend = _freelaPendente(c);
-        itens.push({ nome: c.nome, valor: pend, dataLabel: c.prazo_freelance ? `Prazo: ${fmtDate(c.prazo_freelance)}` : 'Sem prazo definido', tipo: 'Freela', parcial: _freelaRecebido(c) > 0 });
-      }
+    } else if (tipo === 'freelance' && !_freelaCompleto(c) && _mesDoPendente(c.prazo_freelance) === mesRef) {
+      const pend = _freelaPendente(c);
+      itens.push({ nome: c.nome, valor: pend, dataLabel: c.prazo_freelance ? `Prazo: ${fmtDate(c.prazo_freelance)}` : 'Sem prazo definido', tipo: 'Freela', parcial: _freelaRecebido(c) > 0 });
     }
     (c.extras_mensais||[]).forEach(e => {
       const recNoMes = (e.recebimentos||[]).some(r => r.mes === mesRef);
       if (!recNoMes) itens.push({ nome: `${c.nome} — ${e.descricao||'Extra'}`, valor: parseFloat(e.valor||0), dataLabel: e.dia ? `Todo dia ${e.dia}` : 'Sem data fixa', tipo: 'Extra' });
     });
+  });
+
+  _showsPendentesDoMes(mesRef).forEach(s => {
+    itens.push({ nome: `🎧 ${s.evento || 'Show'}${s.contratante ? ' — ' + s.contratante : ''}`, valor: _showDJFalta(s),
+      dataLabel: s.data ? `Show: ${fmtDate(s.data)}` : 'Sem data', tipo: 'Show DJ', parcial: _showDJRecebido(s) > 0 });
   });
 
   itens.sort((a,b) => b.valor - a.valor);
@@ -4680,16 +4679,34 @@ function _calcReceitaFixaMensal() {
     .reduce((a, c) => a + parseFloat(c.valor_mensal || 0), 0);
 }
 
+// Em qual mês os vales pendentes de um cliente mensal descontam: o primeiro mês ainda não pago, a partir do atual
+function _mesDosVales(c) {
+  const hoje = new Date();
+  for (let i = 0; i < 24; i++) {
+    const m = new Date(hoje.getFullYear(), hoje.getMonth() + i, 2).toISOString().substring(0, 7);
+    if (!_clientePagoNoMes(c, m)) return m;
+  }
+  return null;
+}
+
+// Em qual mês um freela/show pendente entra: mês do prazo/data; sem data ou atrasado = mês atual
+function _mesDoPendente(dataStr) {
+  const mesAtual = new Date().toISOString().substring(0, 7);
+  const m = (dataStr || '').substring(0, 7);
+  return (!m || m < mesAtual) ? mesAtual : m;
+}
+function _freelasPendentesDoMes(mesStr) {
+  return db.clientes.filter(c => c.tipo_cobranca === 'freelance' && !_freelaCompleto(c) && _mesDoPendente(c.prazo_freelance) === mesStr);
+}
+function _showsPendentesDoMes(mesStr) {
+  return _showsDJ().filter(s => _showDJFalta(s) > 0.004 && _mesDoPendente(s.data) === mesStr);
+}
+
 function _calcReceitaMes(mesStr) {
   const fixo = _calcReceitaFixaMensal();
-  const mesAtual = new Date().toISOString().substring(0, 7);
-  // Freelances pendentes somam só no mês atual (são pontuais, não previsíveis no futuro)
-  const freelance = mesStr === mesAtual
-    ? db.clientes
-        .filter(c => c.tipo_cobranca === 'freelance')
-        .reduce((a, c) => a + _freelaPendente(c), 0)
-    : 0;
-  return { fixo, freelance, total: fixo + freelance };
+  const freelance = _freelasPendentesDoMes(mesStr).reduce((a, c) => a + _freelaPendente(c), 0);
+  const shows = _showsPendentesDoMes(mesStr).reduce((a, s) => a + _showDJFalta(s), 0);
+  return { fixo, freelance, shows, total: fixo + freelance + shows };
 }
 
 function _renderProjecaoCustos(perfilFiltro) {
@@ -4809,7 +4826,7 @@ function _abrirDetalheProjecao(mesStr, perfilFiltro) {
       <div style="background:var(--bg3);border-radius:var(--radius2);padding:10px 14px;flex:1">
         <div style="font-size:0.62rem;color:var(--text3);letter-spacing:2px">RECEITA</div>
         <div style="font-family:var(--font-head);font-size:1.2rem;color:var(--green)">R$ ${fmtMoney(receita)}</div>
-        ${rec && rec.freelance > 0 ? `<div style="font-size:0.65rem;color:var(--blue)">Fixo R$ ${fmtMoney(rec.fixo)} + Freelance R$ ${fmtMoney(rec.freelance)}</div>` : ''}
+        ${rec && (rec.freelance > 0 || rec.shows > 0) ? `<div style="font-size:0.65rem;color:var(--blue)">Fixo R$ ${fmtMoney(rec.fixo)}${rec.freelance > 0 ? ` + Freelance R$ ${fmtMoney(rec.freelance)}` : ''}${rec.shows > 0 ? ` + Shows R$ ${fmtMoney(rec.shows)}` : ''}</div>` : ''}
       </div>
       <div style="background:var(--bg3);border-radius:var(--radius2);padding:10px 14px;flex:1;border:1px solid ${liquido>=0?'rgba(0,230,118,0.3)':'rgba(255,82,82,0.3)'}">
         <div style="font-size:0.62rem;color:var(--text3);letter-spacing:2px">LÍQUIDO</div>
@@ -5958,8 +5975,9 @@ function renderClientesMensaisPorMes(mesBase) {
       const recPagamentos = pgsMes.reduce((a,p)=>a+parseFloat(p.valor||0),0);
 
       if (isFuture(mes)) {
-        // Future months: show full amount, no vales
-        aPagar += valMensal;
+        // Future months: full amount; pending vales only in the first unpaid month
+        const valesF = mes === _mesDosVales(c) ? (c.vales||[]).filter(v=>!v.quitado).reduce((a,v)=>a+parseFloat(v.valor||0),0) : 0;
+        aPagar += Math.max(0, valMensal - valesF - recPagamentos);
         pendentes.push(c);
       } else if (pago) {
         recebido += recPagamentos;
@@ -6028,8 +6046,8 @@ function renderClientesMensaisPorMes(mesBase) {
         const recMes    = pgsMes.reduce((a,p)=>a+parseFloat(p.valor||0),0);
         const future    = isFuture(mesBase);
 
-        // Vales only affect current/past months, not future
-        const valesAtivos = future ? [] : (c.vales||[]).filter(v=>!v.quitado);
+        // Vales affect current/past months, and the first unpaid future month
+        const valesAtivos = (future && mesBase !== _mesDosVales(c)) ? [] : (c.vales||[]).filter(v=>!v.quitado);
         const totalVales  = valesAtivos.reduce((a,v)=>a+parseFloat(v.valor||0),0);
         const valorLiq    = Math.max(0, valMensal - totalVales);
 
@@ -6119,6 +6137,7 @@ function renderClientesMensaisPorMes(mesBase) {
                 : `<button class="btn btn-outline btn-sm" onclick="desfazerPagamentoMes('${c.id}','${mesBase}')">↩️ Desfazer</button>`)
                 : ''}
               <button class="btn btn-outline btn-sm" onclick="addExtraMensal('${c.id}')">+ Extra</button>
+              <button class="btn btn-outline btn-sm" style="border-color:var(--orange);color:var(--orange)" onclick="openAddVale('${c.id}')">💸 + Vale</button>
               <button class="btn btn-outline btn-sm" onclick="viewCliente('${c.id}')">👁️</button>
               <button class="btn-icon" onclick="editCliente('${c.id}')">✏️</button>
               <button class="btn-icon" style="color:var(--red)" onclick="deleteCliente('${c.id}')" title="Excluir cliente">🗑️</button>
