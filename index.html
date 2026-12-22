@@ -4503,27 +4503,46 @@ function _faturasVirtuaisDoPerfil(perfil) {
 }
 
 // ── Mini-extrato de "A Receber" (clientes fixos + freelas pendentes) ──
-function abrirExtratoAReceber() {
-  const mesAtual = new Date().toISOString().substring(0, 7);
+function abrirExtratoAReceber(offset) {
+  offset = Math.max(0, parseInt(offset || 0, 10));
+  const hoje = new Date();
+  const mesAtual = hoje.toISOString().substring(0, 7);
+  const dRef = new Date(hoje.getFullYear(), hoje.getMonth() + offset, 2);
+  const mesRef = dRef.toISOString().substring(0, 7);
+  const futuro = offset > 0;
+  const lbl = dRef.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const mesLabel = lbl.charAt(0).toUpperCase() + lbl.slice(1);
   const itens = [];
+
+  const recebidoNoMes = (c, mes) => (c.pagamentos||[])
+    .filter(p => (p.mes_referencia||'').substring(0,7) === mes)
+    .reduce((a, p) => a + parseFloat(p.valor||0), 0);
 
   db.clientes.forEach(c => {
     const tipo = c.tipo_cobranca || 'mensal';
     if (tipo === 'mensal') {
-      const recebidoMes = (c.pagamentos||[])
-        .filter(p => (p.mes_referencia||'').substring(0,7) === mesAtual)
-        .reduce((a, p) => a + parseFloat(p.valor||0), 0);
+      const mensal = parseFloat(c.valor_mensal||0);
+      const recebidoMes = recebidoNoMes(c, mesRef);
       const valesPend = (c.vales||[]).filter(v=>!v.quitado).reduce((a,v)=>a+parseFloat(v.valor||0),0);
-      const falta = Math.max(0, parseFloat(c.valor_mensal||0) - valesPend - recebidoMes);
+      // Vale pendente desconta no mês atual; se o mês atual já foi pago, desconta no mês seguinte
+      let vales = 0;
+      if (!futuro) vales = valesPend;
+      else if (offset === 1 && recebidoNoMes(c, mesAtual) + valesPend >= mensal - 0.004 && recebidoNoMes(c, mesAtual) > 0) vales = valesPend;
+      const falta = Math.max(0, mensal - vales - recebidoMes);
       if (falta > 0.004) {
-        itens.push({ nome: c.nome, valor: falta, dataLabel: c.dia_pagamento ? `Todo dia ${c.dia_pagamento}` : 'Sem data fixa', tipo: 'Mensal', parcial: recebidoMes > 0 });
+        const dataLabel = c.dia_pagamento ? (futuro ? `Dia ${c.dia_pagamento}/${mesRef.substring(5,7)}` : `Todo dia ${c.dia_pagamento}`) : 'Sem data fixa';
+        itens.push({ nome: c.nome, valor: falta, dataLabel: dataLabel + (vales > 0 ? ` · −R$ ${fmtMoney(vales)} de vale` : ''), tipo: 'Mensal', parcial: recebidoMes > 0 });
       }
     } else if (tipo === 'freelance' && !_freelaCompleto(c)) {
-      const pend = _freelaPendente(c);
-      itens.push({ nome: c.nome, valor: pend, dataLabel: c.prazo_freelance ? `Prazo: ${fmtDate(c.prazo_freelance)}` : 'Sem prazo definido', tipo: 'Freela', parcial: _freelaRecebido(c) > 0 });
+      const prazoMes = (c.prazo_freelance||'').substring(0,7);
+      // Mês atual: todos os freelas pendentes. Meses futuros: só os com prazo naquele mês
+      if (!futuro || prazoMes === mesRef) {
+        const pend = _freelaPendente(c);
+        itens.push({ nome: c.nome, valor: pend, dataLabel: c.prazo_freelance ? `Prazo: ${fmtDate(c.prazo_freelance)}` : 'Sem prazo definido', tipo: 'Freela', parcial: _freelaRecebido(c) > 0 });
+      }
     }
     (c.extras_mensais||[]).forEach(e => {
-      const recNoMes = (e.recebimentos||[]).some(r => r.mes === mesAtual);
+      const recNoMes = (e.recebimentos||[]).some(r => r.mes === mesRef);
       if (!recNoMes) itens.push({ nome: `${c.nome} — ${e.descricao||'Extra'}`, valor: parseFloat(e.valor||0), dataLabel: e.dia ? `Todo dia ${e.dia}` : 'Sem data fixa', tipo: 'Extra' });
     });
   });
@@ -4531,11 +4550,19 @@ function abrirExtratoAReceber() {
   itens.sort((a,b) => b.valor - a.valor);
   const total = itens.reduce((a,i) => a + i.valor, 0);
 
+  const nav = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px">
+      <button class="btn btn-outline btn-sm" ${offset===0?'disabled style="opacity:.35"':''} onclick="abrirExtratoAReceber(${offset-1})">◀</button>
+      <div style="font-family:var(--font-head);color:var(--text);font-size:0.9rem">${offset===0?'📍 ':''}${mesLabel}</div>
+      <button class="btn btn-outline btn-sm" onclick="abrirExtratoAReceber(${offset+1})">▶</button>
+    </div>`;
+
   if (itens.length === 0) {
-    return openModal('📥 A RECEBER', `<div class="empty-state"><div class="empty-icon">✅</div><div class="empty-text">Nada pendente de receber no momento</div></div>`);
+    return openModal('📥 A RECEBER', `${nav}<div class="empty-state"><div class="empty-icon">✅</div><div class="empty-text">Nada pendente de receber em ${mesLabel.toLowerCase()}</div></div>`);
   }
 
   openModal('📥 A RECEBER — DETALHAMENTO', `
+    ${nav}
     <div style="display:grid;gap:8px;max-height:60vh;overflow-y:auto">
       ${itens.map(i => `
         <div style="padding:10px 12px;background:var(--bg3);border-radius:var(--radius2);display:flex;justify-content:space-between;align-items:center;gap:10px">
